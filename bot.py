@@ -913,6 +913,7 @@ async def games(interaction: discord.Interaction):
         "Animal Crossing: New Leaf",
         "Animal Crossing: New Leaf - Welcome Amiibo",
         "Super Mario Maker",
+        "Mario Kart 7",
         "Mario Kart 8",
         "Splatoon",
         "Super Smash Bros. for Wii U",
