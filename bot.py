@@ -7,7 +7,8 @@ import json
 import re
 from dotenv import load_dotenv
 import os
-from supabase import create_client, Client
+import psycopg2
+from psycopg2.extras import RealDictCursor
 from aiohttp import web
 import aiohttp
 from pymongo import MongoClient
@@ -16,9 +17,8 @@ load_dotenv()
 
 TOKEN = os.getenv("TOKEN")
 LOG_CHANNEL_ID = int(os.getenv("LOG_CHANNEL_ID"))
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+DATABASE_URL = os.getenv("DATABASE_URL")
+postgres = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
 
 intents = discord.Intents.default()
 intents.members = True
@@ -634,13 +634,15 @@ async def kban(interaction: discord.Interaction, user: discord.User, reason: str
         await interaction.response.send_message("You do not have permission to ban this member.", ephemeral=True)
         return
 
-    result = supabase.table("kbans").select("full").eq("shortcut", reason).execute()
+    with postgres, postgres.cursor() as cursor:
+        cursor.execute("SELECT full FROM kbans WHERE shortcut = %s", (reason,))
+        result = cursor.fetchone()
 
-    if not result.data:
+    if not result:
         await interaction.response.send_message("Please provide a valid knowledgeban reason. Otherwise, you should just ban them normally.", ephemeral=True)
         return
 
-    ban_reason = result.data[0]["full"]
+    ban_reason = result["full"]
     apl = "You may appeal on [the forum](https://forum.samtendo.net) by clicking *Submit ban appeal* on the left hand side"
 
     try:
@@ -725,9 +727,14 @@ async def warn_list(interaction: discord.Interaction, user: discord.User):
         return
 
     await interaction.response.defer(ephemeral=True, thinking=True)
-    result = supabase.table("warns").select("*").eq("user_id", user.id).order("created_at", desc=True).execute()
+    with postgres, postgres.cursor() as cursor:
+        cursor.execute(
+            "SELECT * FROM warns WHERE user_id = %s ORDER BY created_at DESC",
+            (user.id,),
+        )
+        entries = cursor.fetchall()
 
-    if not result.data:
+    if not entries:
         await interaction.followup.send(f"{user.mention} has no warns.", ephemeral=True)
         return
 
@@ -736,7 +743,7 @@ async def warn_list(interaction: discord.Interaction, user: discord.User):
         color=discord.Color.orange(),
         timestamp=datetime.datetime.now(datetime.timezone.utc),
     )
-    for entry in result.data:
+    for entry in entries:
         staff_id = entry.get("staff_id")
         created_at = entry.get("created_at")
         try:
@@ -759,13 +766,11 @@ async def warn_give(interaction: discord.Interaction, user: discord.User, reason
         return
 
     await interaction.response.defer(thinking=True)
-    supabase.table("warns").insert(
-        {
-            "user_id": user.id,
-            "staff_id": interaction.user.id,
-            "reason": reason,
-        }
-    ).execute()
+    with postgres, postgres.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO warns (user_id, staff_id, reason) VALUES (%s, %s, %s)",
+            (user.id, interaction.user.id, reason),
+        )
 
     try:
         await user.send(f"You have been warned in **{interaction.guild.name}**.\nReason: {reason}")
@@ -783,12 +788,15 @@ async def warn_remove(interaction: discord.Interaction, warn_id: int):
         return
 
     await interaction.response.defer(thinking=True)
-    result = supabase.table("warns").select("*").eq("warn_id", warn_id).execute()
-    if not result.data:
+    with postgres, postgres.cursor() as cursor:
+        cursor.execute("SELECT * FROM warns WHERE warn_id = %s", (warn_id,))
+        entry = cursor.fetchone()
+    if not entry:
         await interaction.followup.send(f"No warn found with ID {warn_id}.")
         return
 
-    supabase.table("warns").delete().eq("warn_id", warn_id).execute()
+    with postgres, postgres.cursor() as cursor:
+        cursor.execute("DELETE FROM warns WHERE warn_id = %s", (warn_id,))
     await interaction.followup.send(f"Removed warn #{warn_id}.")
 
 
