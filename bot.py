@@ -5,6 +5,7 @@ import asyncio
 import datetime
 import json
 import re
+import secrets
 from dotenv import load_dotenv
 import os
 import psycopg2
@@ -767,17 +768,26 @@ async def warn_give(interaction: discord.Interaction, user: discord.User, reason
 
     await interaction.response.defer(thinking=True)
     with postgres, postgres.cursor() as cursor:
-        cursor.execute(
-            "INSERT INTO warns (user_id, staff_id, reason) VALUES (%s, %s, %s)",
-            (user.id, interaction.user.id, reason),
-        )
+        while True:
+            warn_id = secrets.randbelow(9_000_000_000_000_000) + 1_000_000_000_000_000
+            cursor.execute(
+                """
+                INSERT INTO warns (warn_id, user_id, staff_id, reason)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (warn_id) DO NOTHING
+                RETURNING warn_id
+                """,
+                (warn_id, user.id, interaction.user.id, reason),
+            )
+            if cursor.fetchone():
+                break
 
     try:
-        await user.send(f"You have been warned in **{interaction.guild.name}**.\nReason: {reason}")
+        await user.send(f"You have been warned in **{interaction.guild.name}**.\nWarn ID: {warn_id}\nReason: {reason}")
     except discord.Forbidden:
         pass
 
-    await interaction.followup.send(f"Warned {user.mention} | Reason: {reason}")
+    await interaction.followup.send(f"Warned {user.mention} | Warn ID: {warn_id} | Reason: {reason}")
 
 
 @warn_group.command(name="remove", description="Remove a warn by ID")
